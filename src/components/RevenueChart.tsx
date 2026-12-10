@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SeriesPoint } from "@/lib/metrics";
 import { longDay, shortDay } from "@/lib/dates";
 import { count, inr, inrAxis, niceTicks } from "@/lib/format";
@@ -12,8 +12,6 @@ interface Props {
   showPrevious: boolean;
 }
 
-const W = 760;
-const H = 260;
 const PAD = { top: 12, right: 12, bottom: 28, left: 52 };
 
 /**
@@ -21,11 +19,24 @@ const PAD = { top: 12, right: 12, bottom: 28, left: 52 };
  * aligned by position (day 1 against day 1). A crosshair snaps to the nearest
  * point and the tooltip lists both values. A table view carries the same data
  * without hovering.
+ *
+ * The SVG is drawn at the width it is shown at (measured), not scaled from a
+ * fixed canvas, so axis labels stay 11px on a phone instead of shrinking to 5px.
  */
 export function RevenueChart({ bucket, current, previous, showPrevious }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const [asTable, setAsTable] = useState(false);
   const ref = useRef<SVGSVGElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(760);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(260, Math.round(e!.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [asTable]);
+  const H = W < 520 ? 210 : 260;
 
   const n = current.length;
   const max = Math.max(1, ...current.map((p) => p.revenuePaise), ...(showPrevious ? previous.map((p) => p.revenuePaise) : []));
@@ -38,15 +49,16 @@ export function RevenueChart({ bucket, current, previous, showPrevious }: Props)
   const area = `${path(current)}L${x(n - 1)},${y(0)}L${x(0)},${y(0)}Z`;
 
   // Around six evenly spaced date labels, always including the first and last.
+  const labelCount = W < 520 ? 3 : 5;
   const labelIdx = useMemo(() => {
     if (n <= 1) return [0];
-    const step = Math.max(1, Math.round((n - 1) / 5));
+    const step = Math.max(1, Math.round((n - 1) / labelCount));
     const idx: number[] = [];
     for (let i = 0; i < n; i += step) idx.push(i);
     if (n - 1 - idx[idx.length - 1]! < step / 2) idx.pop();
     idx.push(n - 1);
     return idx;
-  }, [n]);
+  }, [n, labelCount]);
 
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const rect = ref.current!.getBoundingClientRect();
@@ -64,7 +76,7 @@ export function RevenueChart({ bucket, current, previous, showPrevious }: Props)
     return (
       <div>
         <div style={{ maxHeight: 280, overflow: "auto" }}>
-          <table className="data">
+          <table className="data chart-table">
             <caption className="vh">Net revenue by {bucket}</caption>
             <thead>
               <tr>
@@ -94,10 +106,12 @@ export function RevenueChart({ bucket, current, previous, showPrevious }: Props)
   }
 
   return (
-    <div className="chart">
+    <div className="chart" ref={box}>
       <svg
         ref={ref}
         viewBox={`0 0 ${W} ${H}`}
+        width={W}
+        height={H}
         role="img"
         aria-label={`Net revenue by ${bucket}, ${label(current[0]!)} to ${label(current[n - 1]!)}. Use the table view for exact values.`}
         onPointerMove={onMove}
@@ -139,7 +153,7 @@ export function RevenueChart({ bucket, current, previous, showPrevious }: Props)
           className="tooltip"
           role="status"
           style={{
-            left: `calc(${(x(hover!) / W) * 100}% + ${hover! > n * 0.6 ? -190 : 12}px)`,
+            left: Math.max(0, Math.min(W - 190, x(hover!) + (hover! > n * 0.6 ? -202 : 12))),
             top: 8,
           }}
         >
