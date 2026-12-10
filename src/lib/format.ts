@@ -12,7 +12,6 @@ export function inrCompact(paise: number): string {
   const r = paise / 100;
   if (Math.abs(r) >= 1e7) return `₹${trim(r / 1e7)}Cr`;
   if (Math.abs(r) >= 1e5) return `₹${trim(r / 1e5)}L`;
-  if (Math.abs(r) >= 1e3 && Math.abs(r) < 1e5) return `₹${full.format(Math.round(r))}`;
   return `₹${full.format(Math.round(r))}`;
 }
 const trim = (n: number) => (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)).replace(/\.?0+$/, "");
@@ -32,7 +31,9 @@ export const pct = (x: number, digits = 0) => `${(x * 100).toFixed(digits)}%`;
 export function changeWords(c: number | null): string {
   if (c == null) return "no comparison";
   if (Math.abs(c) < 0.005) return "about the same";
-  return `${c > 0 ? "up" : "down"} ${Math.abs(c) >= 10 ? `${Math.round(c)}×` : pct(Math.abs(c), Math.abs(c) < 0.1 ? 1 : 0)}`;
+  // From +900% on, a multiple reads better: +1000% is 11 times the period before.
+  if (c >= 9) return `up ${Math.round(1 + c)}×`;
+  return `${c > 0 ? "up" : "down"} ${pct(Math.abs(c), Math.abs(c) < 0.1 ? 1 : 0)}`;
 }
 
 /** Picks round axis ticks covering [0, max]. */

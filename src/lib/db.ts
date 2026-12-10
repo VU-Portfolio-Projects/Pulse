@@ -1,12 +1,6 @@
-import { createRequire } from "node:module";
-import { existsSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { istDay } from "./dates";
 import { seedDatabase } from "./seed";
-
-// required (not imported) so bundlers keep the "node:" prefix.
-const sqlite = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
 export type Db = DatabaseSync;
 
@@ -56,12 +50,14 @@ CREATE TABLE IF NOT EXISTS order_items (
   unit_price_paise INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS items_order ON order_items (order_id);
+CREATE INDEX IF NOT EXISTS items_product ON order_items (product_id);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 export function openDb(path: string): Db {
-  const db = new sqlite.DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  const db = new DatabaseSync(path);
+  if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
   return db;
 }
@@ -69,26 +65,24 @@ export function openDb(path: string): Db {
 let shared: Db | null = null;
 
 /**
- * The app's database. Created and seeded with demo stores on first use, so
- * `npm run dev` works with no setup.
+ * The app's database: an in-memory SQLite database holding the demo stores,
+ * built on first use and rebuilt when the IST day changes, so "last 7 days"
+ * always ends yesterday. Nothing is ever written by a visitor, so nothing needs
+ * to persist: each server process (or Vercel function instance) builds the same
+ * data for the same day. Building it takes about a second.
  */
-export function getDb(): Db {
-  if (shared) return shared;
-  const path = process.env.PULSE_DB ?? join(process.cwd(), "data", "pulse.db");
-  const fresh = !existsSync(path);
-  if (fresh && path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-  shared = openDb(path);
-  // Demo data is generated relative to today. If it's from an earlier day, regenerate it
-  // so "last 7 days" always has data.
-  const stale = dataToday(shared) !== istDay(new Date());
-  if (!shared.prepare("SELECT 1 FROM stores LIMIT 1").get() || (stale && process.env.PULSE_KEEP_DATA !== "true")) {
-    shared.exec("DELETE FROM order_items; DELETE FROM orders; DELETE FROM customers; DELETE FROM products; DELETE FROM stores; DELETE FROM meta;");
-    seedDatabase(shared, new Date());
-  }
+export function getDb(now: Date = new Date()): Db {
+  const today = istDay(now);
+  if (shared && dataToday(shared) === today) return shared;
+  const db = openDb(":memory:");
+  seedDatabase(db, today);
+  // The previous day's database is left to the garbage collector rather than
+  // closed, in case a request that started before midnight is still reading it.
+  shared = db;
   return shared;
 }
 
-/** "Today" for the dashboard: the day the demo data was generated up to. */
+/** "Today" for the dashboard: the day the demo data was generated for. */
 export function dataToday(db: Db): string {
   const r = db.prepare("SELECT value FROM meta WHERE key = 'today'").get() as { value: string } | undefined;
   return r?.value ?? "";

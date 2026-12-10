@@ -57,6 +57,12 @@ describe("metrics agree with each other", () => {
     }
   });
 
+  it("the orders list counts what the Orders tile counts", () => {
+    const all = orders(db, { ...f(), page: 1 }).total;
+    const cancelled = orders(db, { ...f(), status: "cancelled", page: 1 }).total;
+    expect(all - cancelled).toBe(kpis(db, f()).orders);
+  });
+
   it("long ranges are grouped by week without losing anything", () => {
     const year = { storeId: "kesar", ...presetRange("12m", TODAY) };
     const s = series(db, year);

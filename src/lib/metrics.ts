@@ -230,6 +230,17 @@ export function attention(db: Db, storeId: string, today: Day) {
   return items.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "critical" ? -1 : 1));
 }
 
+export interface Store {
+  id: string;
+  name: string;
+  tagline: string;
+  openedOn: string;
+}
+
+export function listStores(db: Db): Store[] {
+  return db.prepare("SELECT id, name, tagline, opened_on AS openedOn FROM stores ORDER BY opened_on").all().map((r) => ({ ...r }) as unknown as Store);
+}
+
 export function overview(db: Db, filter: Filter, today: Day) {
   const opened = (db.prepare("SELECT opened_on AS o FROM stores WHERE id = ?").get(filter.storeId) as { o: string } | undefined)?.o;
   // Days before the store existed aren't "no sales", they're nothing; start the range at opening.
@@ -241,10 +252,12 @@ export function overview(db: Db, filter: Filter, today: Day) {
     | { id: string; name: string; tagline: string; openedOn: string }
     | undefined;
   if (!store) return null;
+  // node:sqlite rows have a null prototype, and React passes only plain objects to client components.
+  const storePlain: Store = { ...store };
   const s = series(db, f);
   const ps = series(db, { ...f, ...prev });
   return {
-    store,
+    store: storePlain,
     range: { ...f, days: daysBetween(f.from, f.to), clippedToOpening: f !== filter },
     previousRange: prev,
     // Comparison is only fair if the store was open for the whole previous period.
@@ -273,6 +286,20 @@ export type Overview = NonNullable<ReturnType<typeof overview>>;
 export const STATUSES = ["processing", "shipped", "delivered", "cancelled", "returned"] as const;
 export type Status = (typeof STATUSES)[number];
 
+export interface OrderRow {
+  id: string;
+  number: number;
+  placedAt: string;
+  channel: Channel;
+  status: Status;
+  totalPaise: number;
+  isRepeat: number;
+  customer: string;
+  city: string;
+  items: number;
+}
+export type OrdersPage = ReturnType<typeof orders>;
+
 export function orders(db: Db, f: Filter & { status?: Status | null; q?: string | null; page: number; pageSize?: number }) {
   const pageSize = f.pageSize ?? 15;
   const w = where(f);
@@ -295,8 +322,8 @@ export function orders(db: Db, f: Filter & { status?: Status | null; q?: string 
               c.name AS customer, c.city,
               (SELECT SUM(qty) FROM order_items WHERE order_id = o.id) AS items
          FROM orders o JOIN customers c ON c.id = o.customer_id
-        WHERE ${sql} ORDER BY o.placed_at DESC LIMIT ? OFFSET ?`,
+        WHERE ${sql} ORDER BY o.placed_at DESC, o.number DESC LIMIT ? OFFSET ?`,
     )
     .all(...args, pageSize, (f.page - 1) * pageSize);
-  return { total, page: f.page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)), rows };
+  return { total, page: f.page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)), rows: rows.map((r) => ({ ...r }) as unknown as OrderRow) };
 }

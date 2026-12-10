@@ -1,10 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
-import { addDays, daysBetween, istDay } from "./dates";
+import { addDays, daysBetween, istDay, type Day } from "./dates";
 
 /**
  * Generates demo stores with realistic shape: growth, weekly rhythm, a Diwali
  * rush that's mostly gift boxes, Instagram growing as a channel, repeat
- * customers, cancellations and returns. Deterministic for a given "today".
+ * customers, cancellations and returns.
+ *
+ * The result depends only on the IST calendar day, never on the hour, so every
+ * server instance that builds the demo on the same day builds the same data.
+ * Orders run to the end of yesterday: every view in Pulse ends yesterday
+ * (today is still in progress), so today's orders would never be shown.
  */
 
 interface ProductSeed {
@@ -89,9 +94,8 @@ function festiveFactor(day: string): number {
   return f;
 }
 
-export function seedDatabase(db: DatabaseSync, now: Date) {
-  const today = istDay(now);
-  const r = rng(Number(today.replaceAll("-", "")));
+export function seedDatabase(db: DatabaseSync, when: Date | Day) {
+  const today = typeof when === "string" ? when : istDay(when);
   let id = 0;
   const nextId = (p: string) => `${p}_${(++id).toString(36)}`;
 
@@ -109,7 +113,9 @@ export function seedDatabase(db: DatabaseSync, now: Date) {
       { id: "kesar", name: "Kesar & Co.", tagline: "Single-origin spices and teas from Kochi", openedDaysAgo: 800, products: KESAR, start: 9, end: 48 },
       { id: "neel", name: "Neel Studio", tagline: "Hand block-printed stationery, Jaipur", openedDaysAgo: 4, products: NEEL, start: 0.8, end: 0.8 },
     ];
-    for (const s of stores) {
+    for (const [storeIndex, s] of stores.entries()) {
+      // One random stream per store, so one store's history never shifts another's.
+      const r = rng(Number(today.replaceAll("-", "")) * 7 + storeIndex);
       const opened = addDays(today, -s.openedDaysAgo);
       insStore.run(s.id, s.name, s.tagline, opened);
       const products = s.products.map((p) => {
@@ -120,18 +126,17 @@ export function seedDatabase(db: DatabaseSync, now: Date) {
       const customers: Array<{ id: string }> = [];
       let number = 1000;
       const days = s.openedDaysAgo;
-      for (let i = 0; i <= days; i++) {
+      // Up to yesterday: i = days would be today.
+      for (let i = 0; i < days; i++) {
         const day = addDays(opened, i);
         const progress = days ? i / days : 1;
         const dow = new Date(`${day}T00:00:00Z`).getUTCDay();
         const weekly = [1.25, 0.9, 0.92, 0.95, 1.0, 1.05, 1.2][dow]!;
         const festive = festiveFactor(day);
-        // Today is still in progress: only part of the day's orders exist yet.
-        const partial = day === today ? Math.min(1, (now.getUTCHours() + 5.5) / 24) : 1;
-        const lambda = (s.start + (s.end - s.start) * Math.pow(progress, 1.15)) * weekly * festive * partial;
+        const lambda = (s.start + (s.end - s.start) * Math.pow(progress, 1.15)) * weekly * festive;
         const count = poisson(r, lambda);
         // Times are drawn first and sorted, so order numbers increase through the day.
-        const minutes = Array.from({ length: count }, () => Math.floor((day === today ? r() * partial : 0.3 + r() * 0.68) * 24 * 60)).sort((a, b) => a - b);
+        const minutes = Array.from({ length: count }, () => Math.floor((0.3 + r() * 0.68) * 24 * 60)).sort((a, b) => a - b);
         for (let k = 0; k < count; k++) {
           // Repeat customers become more common as the store matures.
           const repeat = customers.length > 20 && r() < 0.18 + 0.2 * progress;
@@ -183,7 +188,6 @@ export function seedDatabase(db: DatabaseSync, now: Date) {
       }
     }
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('today', ?)").run(today);
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('generated_at', ?)").run(now.toISOString());
     db.exec("COMMIT");
   } catch (e) {
     db.exec("ROLLBACK");
