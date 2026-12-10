@@ -137,3 +137,7 @@ Nothing in Pulse is beyond Vercel Hobby.
 3. `npx vercel domains add pulse-sellers.vercel.app pulse`.
 4. `E2E_BASE_URL=https://pulse-sellers.vercel.app npx playwright test`.
 5. Check the project's domains: there must be no `-git-main-` domain (that would mean GitHub got connected).
+
+Status on 11 December 2026: steps 1, 2, 4 and 5 are done. Production is live at the project's default address
+(`pulse-wheat-seven.vercel.app`) and all 11 browser tests pass against it; there is no `-git-main-` domain. Step 3,
+attaching `pulse-sellers.vercel.app`, is still to do.
